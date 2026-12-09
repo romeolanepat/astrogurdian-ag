@@ -1,0 +1,512 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>AstroGurdian (AG) // Drone Fake-GPS Alarm &amp; GNSS Integrity Monitor</title>
+<style>
+:root{
+  --bg:#04070e; --panel:rgba(8,14,26,.88); --panel2:rgba(5,10,20,.92);
+  --border:rgba(0,229,255,.22); --line:rgba(148,163,184,.18);
+  --cyan:#00e5ff; --green:#00ff9d; --amber:#ffb300; --red:#ff3b5c; --violet:#a78bfa;
+  --txt:#d8e6f3; --dim:#8296ad; --dim2:#5b6b80;
+  --fu:'Inter','Segoe UI',system-ui,-apple-system,Roboto,Helvetica,Arial,sans-serif;
+  --fm:'JetBrains Mono','SF Mono',Menlo,Consolas,'DejaVu Sans Mono',monospace;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%}
+body{background:var(--bg);color:var(--txt);font-family:var(--fu);overflow:hidden;
+  font-size:13px;-webkit-font-smoothing:antialiased}
+#gl{position:fixed;inset:0;z-index:1}
+.scan{position:fixed;inset:0;z-index:2;pointer-events:none;
+  background:repeating-linear-gradient(to bottom,transparent 0,transparent 2px,rgba(0,229,255,.02) 3px)}
+#hud{position:fixed;inset:0;z-index:10;pointer-events:none;display:flex;flex-direction:column;
+  padding:8px;gap:8px}
+.pnl{background:var(--panel);border:1px solid var(--border);border-radius:10px;
+  backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);
+  box-shadow:0 8px 28px rgba(0,0,0,.5),inset 0 1px 0 rgba(255,255,255,.04)}
+.pa{pointer-events:auto}
+.mono{font-family:var(--fm)}
+.row{display:flex;align-items:center;gap:8px}
+.wrap{flex-wrap:wrap}
+.sp{justify-content:space-between}
+.gr{flex:1}
+
+/* ---------- header ---------- */
+header{padding:7px 12px;display:flex;align-items:center;justify-content:space-between;
+  gap:10px;flex-wrap:wrap}
+.brand{font-size:12.5px;font-weight:700;letter-spacing:.14em;color:var(--cyan);text-transform:uppercase}
+.brand span{color:#9db4cc;font-weight:400;letter-spacing:.08em}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--green);box-shadow:0 0 10px var(--green);
+  flex:none;transition:.25s}
+.tag{padding:2px 7px;border-radius:4px;font-size:9.5px;font-family:var(--fm);
+  background:rgba(2,6,14,.9);border:1px solid #2b3b50;color:#9db4cc;letter-spacing:.06em}
+.hstat{font-family:var(--fm);font-size:10.5px;display:flex;align-items:center;gap:5px}
+.hstat b{font-weight:600;color:#eaf2fa}
+.lbl{color:var(--dim2)}
+.badge{padding:3px 9px;border-radius:6px;font-size:10.5px;font-weight:700;letter-spacing:.08em;
+  border:1px solid var(--green);color:var(--green);background:rgba(0,255,157,.1);font-family:var(--fm)}
+
+/* ---------- body columns ---------- */
+.mid{flex:1;display:flex;gap:8px;min-height:0}
+.col{display:flex;flex-direction:column;gap:8px;min-height:0;overflow-y:auto;overflow-x:hidden}
+.colL{width:306px;flex:none}
+.colR{width:330px;flex:none}
+.card{padding:8px 10px;display:flex;flex-direction:column;gap:5px}
+.ch{display:flex;align-items:center;justify-content:space-between;gap:6px;
+  border-bottom:1px solid var(--border);padding-bottom:5px}
+.ch h2{font-size:10px;font-weight:600;letter-spacing:.11em;color:var(--cyan);text-transform:uppercase}
+.ch .sub{font-size:9px;font-family:var(--fm);color:var(--dim2)}
+
+/* ---------- controls ---------- */
+select,input,button{font-family:inherit;color:inherit}
+select,input[type=number]{width:100%;padding:5px 7px;border-radius:6px;background:#070d18;
+  border:1px solid #27374b;color:#dbe7f3;font-family:var(--fm);font-size:11px;outline:none}
+select:focus,input:focus{border-color:var(--cyan)}
+option{background:#070d18}
+.btn{padding:5px 9px;border-radius:7px;font-size:10.5px;font-weight:600;cursor:pointer;
+  background:#121c2b;color:#b9cbdd;border:1px solid #2b3b50;transition:.15s;white-space:nowrap}
+.btn:hover{background:#1b2838;color:#e6f1fb}
+.btn:active{transform:scale(.97)}
+.btn.on{background:var(--cyan);color:#041018;border-color:var(--cyan)}
+.btn.amber{color:#ffd79a;border-color:rgba(255,179,0,.4)}
+.btn.amber.on{background:var(--amber);color:#1a1000;border-color:var(--amber)}
+.btn.red{color:#ffc0cb;border-color:rgba(255,59,92,.4)}
+.btn.red.on{background:var(--red);color:#2a0008;border-color:var(--red)}
+.btn.green{color:#a8ffdc;border-color:rgba(0,255,157,.4)}
+.btn.green.on{background:var(--green);color:#002115;border-color:var(--green)}
+.btn.vio{color:#ddd0ff;border-color:rgba(167,139,250,.45)}
+.btn.vio.on{background:var(--violet);color:#160033;border-color:var(--violet)}
+.btn.sm{padding:4px 7px;font-size:9.5px}
+.btn.wide{flex:1;text-align:center}
+
+/* ---------- fix readout ---------- */
+.fix{display:grid;grid-template-columns:1fr 1fr;gap:2px 8px;font-family:var(--fm);font-size:10px;
+  background:var(--panel2);border:1px solid #1c2838;border-radius:7px;padding:5px 7px}
+.fix i{font-style:normal;color:var(--dim2)}
+.fix b{font-weight:500;color:#bfe9ff}
+
+/* ---------- rules ---------- */
+.rules{display:flex;flex-direction:column;gap:3px}
+.rule{display:flex;align-items:center;justify-content:space-between;gap:6px;
+  background:rgba(10,17,29,.75);border:1px solid #1b2636;border-left:2px solid #2b3b50;
+  border-radius:6px;padding:3px 7px;font-family:var(--fm);transition:.2s}
+.rule.hit{border-left-color:var(--red);background:rgba(60,10,22,.6)}
+.rule.t2{border-left-color:#3b2d5c}
+.rule.t2.hit{border-left-color:var(--violet);background:rgba(45,25,75,.55)}
+.rn{font-size:10px;color:#cfdced;font-weight:500;line-height:1.3}
+.rl{font-size:8.5px;color:var(--dim2);line-height:1.3}
+.rv{text-align:right;line-height:1.3;flex:none}
+.rv .v{font-size:10px;color:#e8f2fb}
+.rv .s{font-size:8.5px;font-weight:700;color:var(--green);letter-spacing:.05em}
+.rv .s.hit{color:var(--red)}
+.tierlbl{font-size:8.5px;font-family:var(--fm);color:var(--dim2);letter-spacing:.08em;
+  padding-top:2px;text-transform:uppercase}
+
+/* ---------- canvases ---------- */
+canvas.plot{width:100%;display:block;border-radius:7px;background:#040912;border:1px solid #182431}
+.legend{display:flex;justify-content:space-between;font-family:var(--fm);font-size:8.5px;color:var(--dim2)}
+.lg{display:flex;align-items:center;gap:4px}
+.sw{width:9px;height:2.5px;border-radius:2px;flex:none}
+
+/* ---------- console ---------- */
+#console-log{font-family:var(--fm);font-size:10.5px;line-height:1.6;overflow-y:auto;
+  flex:1;min-height:80px;max-height:132px;display:flex;flex-direction:column;gap:1px;padding-right:3px}
+#console-log div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.c-ok{color:#4ade80}.c-warn{color:#fbbf24}.c-err{color:#fb7185}.c-info{color:#38bdf8}
+.c-dim{color:#64748b}.c-vio{color:#c4b5fd}
+
+/* ---------- metrics ---------- */
+.mg{display:grid;grid-template-columns:repeat(4,1fr);gap:4px}
+.mc{background:var(--panel2);border:1px solid #1c2838;border-radius:6px;padding:4px 2px;text-align:center}
+.mc .k{font-size:8px;font-family:var(--fm);color:var(--dim2);letter-spacing:.05em}
+.mc .n{font-size:12px;font-family:var(--fm);font-weight:600;color:#e8f2fb;line-height:1.3}
+.mc.good .n{color:var(--green)}.mc.bad .n{color:var(--red)}.mc.warn .n{color:var(--amber)}
+
+/* ---------- dgca ---------- */
+.dgca{background:rgba(45,22,5,.6);border:1px solid rgba(255,179,0,.4);border-radius:7px;
+  padding:7px 8px;font-family:var(--fm);font-size:9.5px;line-height:1.5;color:#ffd79a}
+.dgca .hdr{display:flex;justify-content:space-between;font-weight:700;color:var(--amber);
+  font-size:9.5px;letter-spacing:.06em;margin-bottom:3px}
+.dgca .cd{color:#fff;font-weight:700}
+
+/* ---------- footer ---------- */
+footer{display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;justify-content:space-between}
+.fgrp{padding:6px 8px;display:flex;align-items:center;gap:5px;flex-wrap:wrap}
+.fgrp .cap{font-size:9px;font-family:var(--fm);color:var(--cyan);font-weight:700;letter-spacing:.09em;
+  padding-right:2px}
+footer select{width:auto;min-width:175px}
+
+/* ---------- modal ---------- */
+.modal{position:fixed;inset:0;z-index:40;background:rgba(2,5,12,.8);backdrop-filter:blur(4px);
+  display:flex;align-items:center;justify-content:center;padding:16px}
+.modal[hidden]{display:none}
+.mbox{max-width:600px;width:100%;max-height:88vh;overflow-y:auto;padding:16px;display:flex;
+  flex-direction:column;gap:11px}
+.mbox.wide{max-width:780px}
+.mh{display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--border);
+  padding-bottom:8px}
+.mh h3{font-size:12px;font-weight:700;color:var(--cyan);letter-spacing:.1em;text-transform:uppercase}
+.x{background:none;border:none;color:var(--dim);font-size:15px;cursor:pointer;line-height:1;padding:2px 5px}
+.x:hover{color:#fff}
+.fld{display:flex;flex-direction:column;gap:3px}
+.fld label{font-size:10px;font-family:var(--fm);color:var(--dim)}
+.fld label em{font-style:normal;color:var(--cyan)}
+.note{font-size:10.5px;line-height:1.6;color:#a8bccf}
+.okbox,.errbox{font-family:var(--fm);font-size:10px;line-height:1.6;padding:8px 9px;border-radius:7px}
+.okbox{background:rgba(2,40,26,.7);border:1px solid #0f766e;color:#9af5d2}
+.errbox{background:rgba(55,8,22,.7);border:1px solid #9f1239;color:#ffc2cf}
+
+table{width:100%;border-collapse:collapse;font-family:var(--fm);font-size:10px}
+th,td{text-align:left;padding:4px 6px;border-bottom:1px solid var(--line)}
+th{color:var(--cyan);font-weight:600;font-size:9px;letter-spacing:.06em;text-transform:uppercase}
+td.n{text-align:right}
+.tr-miss td{color:#fda4af}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:9px}
+.ibox{background:var(--panel2);border:1px solid #1c2838;border-radius:8px;padding:9px 10px;
+  display:flex;flex-direction:column;gap:4px}
+.ibox .t{font-size:9.5px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--cyan)}
+.ibox.g .t{color:var(--green)} .ibox.a .t{color:var(--amber)} .ibox.v .t{color:var(--violet)}
+.ibox p,.ibox li{font-size:10.5px;line-height:1.6;color:#a8bccf}
+.ibox ul{padding-left:15px;display:flex;flex-direction:column;gap:2px}
+.kv{display:flex;justify-content:space-between;font-family:var(--fm);font-size:10.5px}
+.kv b{color:#9af5d2}
+
+.warnstrip{background:rgba(45,22,5,.55);border:1px solid rgba(255,179,0,.35);border-radius:7px;
+  padding:7px 9px;font-size:10px;line-height:1.6;color:#ffd79a}
+.hint{position:fixed;left:50%;transform:translateX(-50%);bottom:68px;z-index:20;
+  font-family:var(--fm);font-size:10px;padding:5px 12px;border-radius:14px;
+  background:rgba(2,6,14,.92);border:1px solid var(--border);color:#bfe9ff;pointer-events:none;
+  opacity:0;transition:opacity .3s}
+.hint.show{opacity:1}
+
+::-webkit-scrollbar{width:5px;height:5px}
+::-webkit-scrollbar-track{background:rgba(0,0,0,.25)}
+::-webkit-scrollbar-thumb{background:rgba(0,229,255,.3);border-radius:4px}
+
+/* Projectors are commonly 1280×720 or 1366×768. Everything still has to fit
+   on screen at those heights without the presenter scrolling mid-pitch. */
+@media (max-height:790px){
+  .card{padding:6px 9px;gap:4px}
+  .ch{padding-bottom:4px}
+  .rule{padding:2px 6px}
+  .rn{font-size:9.5px;line-height:1.25}
+  .rl{font-size:8px;line-height:1.25}
+  .rv .v{font-size:9.5px} .rv .s{font-size:8px}
+  .tierlbl{font-size:8px;padding-top:0}
+  #cn0-canvas{height:56px !important}
+  #console-log{max-height:75px;min-height:45px;font-size:10px;line-height:1.5}
+  .dgca-more{display:none}
+  .foot-note{display:none}
+  #map-canvas{height:174px !important}
+  .mc{padding:3px 2px} .mc .n{font-size:11px} .mc .k{font-size:7.5px}
+  .dgca{font-size:9px;line-height:1.4;padding:6px 7px}
+  .fix{font-size:9.5px;padding:4px 6px}
+  footer .btn{padding:4px 7px;font-size:10px}
+}
+@media (max-height:730px){
+  #cn0-canvas{height:48px !important}
+  .legend{font-size:8px}
+}
+@media (max-width:1180px){ .colL,.colR{width:280px} }
+@media (max-width:1000px){ .colL{display:none} }
+@media (max-width:820px){ .colR{display:none} }
+</style>
+</head>
+<body>
+<div id="gl"></div>
+<div class="scan"></div>
+
+<div id="hud">
+  <!-- ======================= HEADER ======================= -->
+  <header class="pnl pa">
+    <div class="row wrap">
+      <span class="dot" id="status-dot"></span>
+      <h1 class="brand">AstroGurdian (AG) <span>// GNSS Integrity Monitor</span></h1>
+      <span class="tag" title="This demo generates its own telemetry in software. It never transmits, receives or records any radio signal.">SIMULATED TELEMETRY · NO RF TX</span>
+    </div>
+    <div class="row wrap" style="gap:14px">
+      <span class="hstat"><span class="lbl">UTC</span><b id="utc-clock">--:--:--</b></span>
+      <span class="hstat"><span class="lbl">T+</span><b id="sim-time">0s</b></span>
+      <span class="hstat"><span class="lbl">FPS</span><b id="fps-val">60</b></span>
+      <span class="hstat"><span class="lbl">ACTION</span><b id="drone-action" style="color:#4ade80">GPS TRUSTED</b></span>
+      <span class="badge" id="verdict-badge">GNSS NOMINAL</span>
+      <button class="btn sm" onclick="AG.openModal('pitch-modal')">PITCH &amp; COSTS</button>
+      <button class="btn sm" onclick="AG.openModal('how-modal')">HOW IT WORKS</button>
+    </div>
+  </header>
+
+  <div class="mid">
+    <!-- ======================= LEFT COLUMN ======================= -->
+    <div class="col colL">
+
+      <!-- vehicle profile -->
+      <div class="pnl pa card">
+        <div class="ch"><h2>Vehicle Profile</h2><span class="sub">THRESHOLDS DERIVED</span></div>
+        <select id="profile-select"></select>
+        <div class="mono" id="profile-detail" style="font-size:9px;color:#5b6b80;line-height:1.5"></div>
+      </div>
+
+      <!-- live fix + rules -->
+      <div class="pnl pa card">
+        <div class="ch"><h2>Live Integrity Detector</h2><span class="sub" id="pkt-seq">FIX #0</span></div>
+
+        <div class="fix">
+          <div><i>LAT</i> <b id="rx-lat">—</b></div>
+          <div><i>LON</i> <b id="rx-lon">—</b></div>
+          <div><i>C/N₀ avg</i> <b id="rx-cn0">—</b></div>
+          <div><i>σ spread</i> <b id="rx-spread">—</b></div>
+          <div><i>SATS</i> <b id="rx-sats">—</b></div>
+          <div><i>ZONE</i> <b id="rx-zone">—</b></div>
+        </div>
+
+        <div class="tierlbl">Tier 1 · physical sanity rules</div>
+        <div class="rules" id="rules-t1"></div>
+        <div class="tierlbl">Tier 2 · cross-checks (catch slow spoofing)</div>
+        <div class="rules" id="rules-t2"></div>
+
+        <div class="row" style="gap:5px">
+          <button class="btn wide amber" onclick="AG.openModal('custom-modal')">Feed Custom Fix</button>
+          <button class="btn wide" onclick="AG.openBench()">Run Benchmark</button>
+        </div>
+      </div>
+
+      <!-- C/N0 plot -->
+      <div class="pnl pa card">
+        <div class="ch"><h2>Per-Satellite C/N₀</h2><span class="sub" id="cn0-now">—</span></div>
+        <canvas id="cn0-canvas" class="plot" width="580" height="190" style="height:78px"></canvas>
+        <div class="legend">
+          <span class="lg"><span class="sw" style="background:#00e5ff"></span>mean</span>
+          <span class="lg"><span class="sw" style="background:#475569"></span>per-sat</span>
+          <span class="lg"><span class="sw" style="background:#ff3b5c"></span>jam floor 26</span>
+          <span class="lg"><span class="sw" style="background:#ffb300"></span>spoof ceil 53</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="gr"></div>
+
+    <!-- ======================= RIGHT COLUMN ======================= -->
+    <div class="col colR">
+
+      <!-- tactical map -->
+      <div class="pnl pa card">
+        <div class="ch"><h2>Local Track</h2><span class="sub" id="map-scale">—</span></div>
+        <canvas id="map-canvas" class="plot" width="620" height="460" style="height:230px"></canvas>
+        <div class="legend">
+          <span class="lg"><span class="sw" style="background:#00ff9d"></span>TRUE</span>
+          <span class="lg"><span class="sw" style="background:#ff3b5c"></span>GPS CLAIM</span>
+          <span class="lg"><span class="sw" style="background:#ffb300"></span>IMU DR</span>
+          <span class="lg" id="map-err" style="color:#8296ad">err 0.0 m</span>
+        </div>
+      </div>
+
+      <!-- console -->
+      <div class="pnl pa card">
+        <div class="ch"><h2>Alert Console</h2><span class="sub">1 Hz RULE ENGINE</span></div>
+        <div id="console-log"></div>
+      </div>
+
+      <!-- metrics -->
+      <div class="pnl pa card">
+        <div class="ch"><h2>Live Session Accuracy</h2>
+          <span class="sub"><button class="btn sm" style="padding:1px 6px" onclick="AG.resetMetrics()">reset</button></span></div>
+        <div class="mg">
+          <div class="mc good"><div class="k">TP</div><div class="n" id="m-tp">0</div></div>
+          <div class="mc bad"><div class="k">FP</div><div class="n" id="m-fp">0</div></div>
+          <div class="mc warn"><div class="k">FN</div><div class="n" id="m-fn">0</div></div>
+          <div class="mc"><div class="k">TN</div><div class="n" id="m-tn">0</div></div>
+        </div>
+        <div class="mg">
+          <div class="mc"><div class="k">PRECISION</div><div class="n" id="m-prec">—</div></div>
+          <div class="mc"><div class="k">RECALL</div><div class="n" id="m-rec">—</div></div>
+          <div class="mc"><div class="k">F1</div><div class="n" id="m-f1">—</div></div>
+          <div class="mc"><div class="k">DETECT</div><div class="n" id="m-lat">—</div></div>
+        </div>
+        <div class="mono foot-note" style="font-size:8.5px;color:#5b6b80;line-height:1.5">
+          Scored per fix against simulated ground truth. Misses at attack onset are detection
+          latency, not blind spots.
+        </div>
+      </div>
+
+      <!-- DGCA -->
+      <div class="pnl pa card" id="dgca-card" hidden>
+        <div class="dgca">
+          <div class="hdr"><span>⚠ DGCA INTERFERENCE REPORT</span><span class="cd" id="dgca-countdown">10:00</span></div>
+          <div id="dgca-body"></div>
+        </div>
+        <button class="btn sm" onclick="AG.copyReport()">Copy report</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ======================= FOOTER ======================= -->
+  <footer>
+    <div class="pnl pa fgrp">
+      <span class="cap">VIEW</span>
+      <button class="btn cam on" data-cam="global" onclick="AG.cam('global',this)">Globe</button>
+      <button class="btn cam" data-cam="sector" onclick="AG.cam('sector',this)">Corridor</button>
+      <button class="btn cam" data-cam="gnss" onclick="AG.cam('gnss',this)">GNSS</button>
+      <select id="hotspot-select" onchange="AG.setHotspot(this.value)"></select>
+      <span class="tag" title="The flight is simulated at true scale. On the globe it is drawn 3000× larger, otherwise a 320 m survey pattern would be smaller than a pixel from orbit. The 2D track panel is drawn to scale, with a scale bar.">3D ×3000 · 2D TO SCALE</span>
+    </div>
+
+    <div class="pnl pa fgrp">
+      <span class="cap">INJECT ATTACK</span>
+      <button class="btn green on" id="atk-normal" onclick="AG.attack('normal')">Normal</button>
+      <button class="btn amber" id="atk-teleport" onclick="AG.attack('teleport')">Teleport</button>
+      <button class="btn amber" id="atk-time" onclick="AG.attack('time')">Clock</button>
+      <button class="btn red" id="atk-jam" onclick="AG.attack('jam')">Jamming</button>
+      <button class="btn amber" id="atk-replay" onclick="AG.attack('replay')">Replay</button>
+      <button class="btn vio" id="atk-drift" onclick="AG.attack('drift')">Slow Drift</button>
+      <button class="btn vio" id="atk-stealth" onclick="AG.attack('stealth')">Stealth ⚠</button>
+      <button class="btn" id="auto-btn" onclick="AG.toggleAuto()">Auto: OFF</button>
+    </div>
+  </footer>
+</div>
+
+<div class="hint" id="hint"></div>
+
+<!-- ======================= MODAL: custom fix ======================= -->
+<div class="modal" id="custom-modal" hidden>
+  <div class="pnl mbox">
+    <div class="mh"><h3>Feed a custom GPS fix</h3>
+      <button class="x" onclick="AG.closeModal('custom-modal')">✕</button></div>
+    <p class="note">Enter the values a spoofer would produce. They are fed straight into the same
+      detector the live feed uses — nothing is pre-scripted. Software only; no radio is involved.</p>
+    <div class="grid2">
+      <div class="fld"><label>Position jump (m) <em id="h-jump"></em></label>
+        <input id="inp-jump" type="number" step="1" value="400"></div>
+      <div class="fld"><label>Clock jump (s) <em>limit 1.5</em></label>
+        <input id="inp-time" type="number" step="0.1" value="0"></div>
+      <div class="fld"><label>Mean C/N₀ (dB-Hz) <em>valid 26–53</em></label>
+        <input id="inp-cn0" type="number" step="0.5" value="44"></div>
+      <div class="fld"><label>C/N₀ spread σ (dB) <em>real sky &gt; 1.8</em></label>
+        <input id="inp-spread" type="number" step="0.1" value="4"></div>
+    </div>
+    <div class="warnstrip">Try <b>jump 0 · clock 0 · C/N₀ 44 · spread 0.5</b> — every Tier-1 rule
+      passes, and Tier 2 still calls it. That is the case a 4-rule detector alone would miss.</div>
+    <div id="custom-feedback" hidden></div>
+    <div class="row" style="justify-content:flex-end;gap:6px">
+      <button class="btn" onclick="AG.closeModal('custom-modal')">Close</button>
+      <button class="btn amber on" onclick="AG.injectCustom()">Feed to detector</button>
+    </div>
+  </div>
+</div>
+
+<!-- ======================= MODAL: benchmark ======================= -->
+<div class="modal" id="bench-modal" hidden>
+  <div class="pnl mbox wide">
+    <div class="mh"><h3>Monte-Carlo detector benchmark</h3>
+      <button class="x" onclick="AG.closeModal('bench-modal')">✕</button></div>
+    <p class="note">Each run is a full 90-second simulated flight: ground truth, GNSS receiver,
+      IMU and attacker are simulated independently, and the detector sees only what a real
+      receiver would. Seeded, so the same seed always gives the same table.</p>
+    <div class="row" style="gap:6px">
+      <div class="fld gr"><label>Runs</label><input id="bench-runs" type="number" value="400" min="20" max="2000"></div>
+      <div class="fld gr"><label>Seed</label><input id="bench-seed" type="number" value="20261215"></div>
+      <button class="btn on" style="align-self:flex-end;padding:6px 12px" onclick="AG.runBench()">Run</button>
+    </div>
+    <div id="bench-body"></div>
+  </div>
+</div>
+
+<!-- ======================= MODAL: how it works ======================= -->
+<div class="modal" id="how-modal" hidden>
+  <div class="pnl mbox wide">
+    <div class="mh"><h3>How the simulation works</h3>
+      <button class="x" onclick="AG.closeModal('how-modal')">✕</button></div>
+    <div class="grid2">
+      <div class="ibox g"><div class="t">1 · Ground truth</div>
+        <p>A flight model flies a real lawnmower survey pattern in a local ENU frame, with
+          acceleration limits and wind. This is where the drone <em>really</em> is. The detector
+          never sees it — it exists only to score the detector.</p></div>
+      <div class="ibox"><div class="t">2 · GNSS receiver model</div>
+        <p>Nine satellites, each with its own elevation and its own C/N₀. Position is truth plus a
+          correlated noise walk, as a real L1 receiver behaves. The attacker modifies only this
+          layer.</p></div>
+      <div class="ibox a"><div class="t">3 · IMU model</div>
+        <p>Accelerometer output is true acceleration plus a random-walk bias. Dead reckoning from
+          it is good for seconds and useless for minutes — which is exactly why it works as a
+          cross-check and not as a navigation fallback.</p></div>
+      <div class="ibox v"><div class="t">4 · Detector</div>
+        <p>Six rules in two tiers, with a confirmation window so a single noisy fix cannot raise an
+          alarm. Thresholds are derived from the selected airframe, not hard-coded.</p></div>
+    </div>
+    <div class="ch"><h2>Why two tiers</h2></div>
+    <table>
+      <tr><th>Attack</th><th>What it does</th><th>Caught by</th></tr>
+      <tr><td>Teleport</td><td>Position steps 300–900 m</td><td>R1 position, R2 speed</td></tr>
+      <tr><td>Clock spoof</td><td>Receiver time jumps 2–12 s</td><td>R3 clock</td></tr>
+      <tr><td>Jamming</td><td>Noise floor rises, C/N₀ collapses</td><td>R4 signal</td></tr>
+      <tr><td>Replay / meaconing</td><td>Re-broadcasts an older fix</td><td>R1 at onset, R6 sustained</td></tr>
+      <tr><td>Slow drift</td><td>Locks on, then walks the fix away</td><td>R5 spread, R6 IMU</td></tr>
+      <tr class="tr-miss"><td>Stealth drift</td><td>Slow drift <em>and</em> per-satellite power matched</td><td>R6 only, and only above ~1 m/s — slower than that we miss it</td></tr>
+    </table>
+    <div class="warnstrip"><b>The honest part.</b> A patient spoofer that matches per-satellite power
+      and drifts under about 1 m/s defeats all six rules. That is a real limit of any
+      measurement-only detector, and it is why EKF/IMU fusion, RAIM and multi-antenna angle-of-arrival
+      are on the roadmap rather than claimed today. Press <b>Stealth ⚠</b> to watch us miss it.</div>
+    <div class="ch"><h2>What is simulated, and what is not</h2></div>
+    <div class="grid2">
+      <div class="ibox g"><div class="t">Built and running here</div>
+        <ul><li>6-rule detector, airframe-derived thresholds</li><li>GNSS + IMU + flight model</li>
+          <li>Six attack models</li><li>Seeded Monte-Carlo scoring</li>
+          <li>DGCA report with a 10-minute clock</li></ul></div>
+      <div class="ibox a"><div class="t">Not built — roadmap</div>
+        <ul><li>Live MAVLink / PX4 / ArduPilot link</li><li>EKF &amp; Kalman GPS-IMU fusion</li>
+          <li>RAIM and multi-antenna AoA</li><li>LEO monitoring partnership</li>
+          <li>Crowd-sourced national interference map</li></ul></div>
+    </div>
+    <p class="note" style="color:#5b6b80">No radio is transmitted, received or recorded. Every number
+      on screen is produced by the models described above, inside this page.</p>
+  </div>
+</div>
+
+<!-- ======================= MODAL: pitch ======================= -->
+<div class="modal" id="pitch-modal" hidden>
+  <div class="pnl mbox wide">
+    <div class="mh"><h3>AstroGurdian · pitch &amp; unit economics</h3>
+      <button class="x" onclick="AG.closeModal('pitch-modal')">✕</button></div>
+    <div class="grid2">
+      <div class="ibox"><div class="t">Problem</div>
+        <p>GNSS jamming and spoofing have been reported around eight Indian airport corridors, and
+          the DGCA requires operators to report interference within ten minutes. An agricultural or
+          survey drone that trusts a fake fix drifts off its plot, strays into controlled airspace,
+          or crashes — ₹4–12 lakh a time.</p></div>
+      <div class="ibox g"><div class="t">What exists today</div>
+        <p>This page: a six-rule integrity monitor with airframe-derived thresholds, scored against
+          a simulated flight, GNSS receiver and IMU. It runs on telemetry a flight controller
+          already produces — no extra hardware, no radio.</p></div>
+      <div class="ibox a"><div class="t">Unit economics · per drone / month</div>
+        <div class="kv"><span>Subscription</span><b>₹1,499</b></div>
+        <div class="kv"><span>Cloud &amp; maps</span><span>₹180</span></div>
+        <div class="kv"><span>Alert relay &amp; support</span><span>₹140</span></div>
+        <div class="kv" style="border-top:1px solid #1c2838;padding-top:3px">
+          <span>Contribution margin</span><b>₹1,179 · 78.6%</b></div>
+        <p style="font-size:9.5px;color:#5b6b80">Break-even ≈ 30 drones against ₹35,000/month fixed
+          cost. Figures exclude GST and founder salaries.</p></div>
+      <div class="ibox v"><div class="t">Where it runs</div>
+        <p>The detector is small enough to run on the ground-control station beside the drone, so a
+          fail-safe never waits on a cloud round trip. The cloud handles the fleet view, the alert
+          relay and the DGCA report — not the decision.</p></div>
+    </div>
+    <div class="ch"><h2>Fail-safe policy</h2></div>
+    <table>
+      <tr><th>Verdict</th><th>Meaning</th><th>Commanded action</th></tr>
+      <tr><td style="color:#4ade80">NOMINAL</td><td>Fix consistent with physics and signal</td><td>GPS TRUSTED</td></tr>
+      <tr><td style="color:#fb7185">JAMMING</td><td>Signal lost; position unknown, not wrong</td><td>HOLD · IMU/optical, no GPS nav</td></tr>
+      <tr><td style="color:#fbbf24">SPOOFING</td><td>Fix is lying</td><td>REJECT GPS · IMU hold · descend &amp; land</td></tr>
+    </table>
+    <div class="warnstrip">A spoofed drone is never sent home. Return-to-home needs a trusted
+      position, and under a spoof there isn't one — so the aircraft holds on inertial and lands
+      where it is.</div>
+    <div class="ibox"><div class="t">Against HawkEye 360 / Spire</div>
+      <p>They sell LEO RF intelligence to governments and defence on contracts from $50k a year, and
+        they tell you afterwards where interference happened. AstroGurdian costs ₹1,499 a month, uses
+        telemetry the operator already has, and acts during the flight. Different buyer, different
+        moment, different price.</p></div>
+  </div>
+</div>
+
+<script>
