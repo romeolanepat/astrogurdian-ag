@@ -12,6 +12,7 @@ node --check src/app.js
   cat src/ui.html
   cat src/vendor/three.min.js
   printf '</script>\n<script>\n'
+  cat src/geodata.js
   cat src/app.js
   printf '</script>\n</body>\n</html>\n'
 } > "$OUT"

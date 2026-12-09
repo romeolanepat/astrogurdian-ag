@@ -521,6 +521,7 @@ var EARTH_R = 5.5, GLOBE_SCALE = 3000;
 var scene, camera, renderer, globeGroup, hotspotMarks = [], satellites = [];
 var droneTrue, droneGhost, lieLine, trueTrail, gpsTrail, routeLine;
 var sunGroup, cloudMesh, controls3d, three_ok = false;
+var earthMat = null, earthShader = null, sunWorld = null;
 
 function latLonToVec3(lat, lon, r) {
   var phi = (90 - lat) * Math.PI / 180, th = (lon + 180) * Math.PI / 180;
@@ -535,57 +536,230 @@ function localToVec3(hs, n, e, alt) {
   return latLonToVec3(lat, lon, EARTH_R + alt);
 }
 
+/* ---------------- real-world geometry decoding ---------------------------
+   AG_LAND / AG_INDIA / AG_LIGHTS are built from Natural Earth coastlines and
+   a settlement database, simplified and packed at build time. Decoding is a
+   few lines and needs no library.                                          */
+var GEO_CH = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+var GEO_IDX = (function () { var m = {}; for (var i = 0; i < 64; i++) m[GEO_CH.charCodeAt(i)] = i; return m; })();
+
+function geoUnpack(s) {                       // zig-zag varint, 5 bits a char
+  var out = [], i = 0, c, z, sh;
+  while (i < s.length) {
+    z = 0; sh = 0;
+    do { c = GEO_IDX[s.charCodeAt(i++)]; z += (c & 31) * Math.pow(2, sh); sh += 5; } while (c & 32);
+    out.push((z % 2) ? -((z + 1) / 2) : (z / 2));
+  }
+  return out;
+}
+function geoRings(packed) {                   // -> [[lon,lat,lon,lat,...], ...]
+  if (!packed) return [];
+  var parts = packed.split('|'), rings = [], p, d, i, x, y, r;
+  for (p = 0; p < parts.length; p++) {
+    d = geoUnpack(parts[p]); x = 0; y = 0; r = [];
+    for (i = 0; i < d.length; i += 2) {
+      x += d[i]; y += d[i + 1];
+      r.push(x / 20, y / 20);                 // quantised at 0.05 deg
+    }
+    if (r.length >= 8) rings.push(r);
+  }
+  return rings;
+}
+function geoLights(packed) {                  // -> Uint8Array(360*180)
+  var t = geoUnpack(packed), g = new Uint8Array(360 * 180), i = 0, p = 0, z, n, k;
+  while (i < t.length) {
+    z = t[i++]; p += z;
+    n = t[i++];
+    for (k = 0; k < n; k++) g[p++] = t[i++];
+  }
+  return g;
+}
+
+// deterministic value noise, for biome variation that is stable between loads
+function vnoise(x, y) {
+  var n = Math.sin(x * 127.1 + y * 311.7) * 43758.5453;
+  return n - Math.floor(n);
+}
+function fbm(x, y) {
+  return vnoise(x, y) * 0.5 + vnoise(x * 2.3, y * 2.3) * 0.3 + vnoise(x * 5.1, y * 5.1) * 0.2;
+}
+
+var LAND_RINGS = geoRings(typeof AG_LAND !== 'undefined' ? AG_LAND : '');
+var INDIA_RINGS = geoRings(typeof AG_INDIA !== 'undefined' ? AG_INDIA : '');
+var LIGHT_GRID = geoLights(typeof AG_LIGHTS !== 'undefined' ? AG_LIGHTS : '');
+
 function earthTextures() {
-  var w = 1024, h = 512;
-  function cv() { var c = document.createElement('canvas'); c.width = w; c.height = h; return c; }
-  var c = cv(), b = cv(), e = cv();
-  var x = c.getContext('2d'), bx = b.getContext('2d'), ex = e.getContext('2d');
+  var W = 2048, H = 1024;
+  function cv(w, h) { var c = document.createElement('canvas'); c.width = w; c.height = h; return c; }
+  var col = cv(W, H), bmp = cv(W, H), emi = cv(W, H), msk = cv(W, H), tnt = cv(W, H);
+  var cx = col.getContext('2d'), bx = bmp.getContext('2d'),
+      ex = emi.getContext('2d'), mx = msk.getContext('2d'), tx = tnt.getContext('2d');
 
-  var og = x.createLinearGradient(0, 0, 0, h);
-  og.addColorStop(0, '#0a2e5c'); og.addColorStop(.5, '#06203f'); og.addColorStop(1, '#0a2e5c');
-  x.fillStyle = og; x.fillRect(0, 0, w, h);
-  bx.fillStyle = '#000'; bx.fillRect(0, 0, w, h);
-  ex.fillStyle = '#000'; ex.fillRect(0, 0, w, h);
-  x.fillStyle = '#dbeafe'; x.fillRect(0, 0, w, 24); x.fillRect(0, h - 24, w, 24);
+  var PX = function (lon) { return (lon + 180) / 360 * W; };
+  var PY = function (lat) { return (90 - lat) / 180 * H; };
 
-  var blobs = [[240,150,95,65],[300,320,62,85],[520,135,58,42],[530,265,72,82],
-               [710,155,130,72],[735,228,38,46],[810,345,55,40],[370,75,45,25]];
-  for (var i = 0; i < blobs.length; i++) {
-    var cx = blobs[i][0], cy = blobs[i][1], rx = blobs[i][2], ry = blobs[i][3];
-    x.fillStyle = '#1b7a43'; x.strokeStyle = '#38bdf8'; x.lineWidth = 1.4;
-    bx.fillStyle = '#555';
-    x.beginPath(); bx.beginPath();
-    for (var a = 0; a < Math.PI * 2; a += 0.22) {
-      var nn = 0.78 + Math.sin(a * 3 + cx) * 0.22;
-      var px = cx + Math.cos(a) * rx * nn, py = cy + Math.sin(a) * ry * nn;
-      if (a === 0) { x.moveTo(px, py); bx.moveTo(px, py); }
-      else { x.lineTo(px, py); bx.lineTo(px, py); }
-    }
-    x.closePath(); x.fill(); x.stroke(); bx.closePath(); bx.fill();
-    for (var p = 0; p < 7; p++) {
-      var qx = cx + (Math.random() - .5) * rx, qy = cy + (Math.random() - .5) * ry;
-      x.fillStyle = qy < 95 ? '#b7c9c2' : (Math.abs(qy - h / 2) < 48 ? '#146c36' : (p % 2 ? '#c9975b' : '#40916c'));
-      x.beginPath();
-      x.ellipse(qx, qy, 10 + Math.random() * 16, 6 + Math.random() * 12, Math.random() * Math.PI, 0, Math.PI * 2);
-      x.fill();
-    }
-    ex.fillStyle = 'rgba(255,195,75,.85)';
-    for (var l = 0; l < 34; l++) {
-      ex.fillRect(cx + (Math.random() - .5) * rx * 1.1, cy + (Math.random() - .5) * ry * 1.1, 2, 2);
+  // ---- ocean: shallow near coasts is faked with a simple latitude ramp ----
+  var og = cx.createLinearGradient(0, 0, 0, H);
+  og.addColorStop(0.00, '#0b2545');
+  og.addColorStop(0.18, '#0d3b66');
+  og.addColorStop(0.50, '#0a4a7a');
+  og.addColorStop(0.82, '#0d3b66');
+  og.addColorStop(1.00, '#0b2545');
+  cx.fillStyle = og; cx.fillRect(0, 0, W, H);
+  bx.fillStyle = '#000'; bx.fillRect(0, 0, W, H);
+  ex.fillStyle = '#000'; ex.fillRect(0, 0, W, H);
+
+  // ---- trace every coastline ring, three times, so the seam at +-180 joins
+  function tracePath(ctx, rings, dx) {
+    ctx.beginPath();
+    for (var r = 0; r < rings.length; r++) {
+      var ring = rings[r], lastLon = null, lon, lat, wrap = 0;
+      for (var i = 0; i < ring.length; i += 2) {
+        lon = ring[i]; lat = ring[i + 1];
+        if (lastLon !== null) {                       // unroll antimeridian jumps
+          if (lon - lastLon > 180) wrap -= 360;
+          else if (lon - lastLon < -180) wrap += 360;
+        }
+        lastLon = lon;
+        var px = PX(lon + wrap) + dx, py = PY(lat);
+        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
     }
   }
-  return { map: new THREE.CanvasTexture(c), bump: new THREE.CanvasTexture(b),
-           emis: new THREE.CanvasTexture(e) };
+  var OFFS = [-W, 0, W];
+
+  // Land mask. It must be TRANSPARENT off the coast, not black: the tint is
+  // clipped with source-in, which tests alpha, so an opaque black background
+  // would keep the tint over the oceans too.
+  mx.clearRect(0, 0, W, H);
+  mx.fillStyle = '#fff';
+  for (var o = 0; o < OFFS.length; o++) { tracePath(mx, LAND_RINGS, OFFS[o]); mx.fill('evenodd'); }
+
+  // ---- biome tint: real latitude bands, broken up with noise -------------
+  var band = tx.createLinearGradient(0, 0, 0, H);
+  band.addColorStop(0.000, '#f2f7fb');   // Arctic ice
+  band.addColorStop(0.085, '#e8eef2');
+  band.addColorStop(0.150, '#8fa08b');   // tundra
+  band.addColorStop(0.230, '#3f6b43');   // boreal forest
+  band.addColorStop(0.320, '#4a7c45');   // temperate
+  band.addColorStop(0.390, '#9c8b55');   // subtropical dry
+  band.addColorStop(0.440, '#c2a86a');   // desert belt
+  band.addColorStop(0.500, '#3f7a3c');   // tropics
+  band.addColorStop(0.560, '#49803f');
+  band.addColorStop(0.620, '#b09a60');   // southern desert belt
+  band.addColorStop(0.700, '#5c7f4a');
+  band.addColorStop(0.800, '#6b7f5a');
+  band.addColorStop(0.880, '#cfd8d5');
+  band.addColorStop(1.000, '#f4f8fb');   // Antarctic ice
+  tx.fillStyle = band; tx.fillRect(0, 0, W, H);
+
+  // noise overlay so continents are not flat colour fields
+  var cell = 8, img = tx.getImageData(0, 0, W, H), d = img.data;
+  for (var y = 0; y < H; y += 1) {
+    for (var x = 0; x < W; x += 1) {
+      var n = fbm(x / cell * 0.06, y / cell * 0.06) - 0.5;
+      var k = (y * W + x) * 4;
+      d[k]     = clamp(d[k]     + n * 46, 0, 255);
+      d[k + 1] = clamp(d[k + 1] + n * 44, 0, 255);
+      d[k + 2] = clamp(d[k + 2] + n * 36, 0, 255);
+    }
+  }
+  tx.putImageData(img, 0, 0);
+
+  // clip the tint to the land mask, then lay it over the ocean
+  mx.globalCompositeOperation = 'source-in';
+  mx.drawImage(tnt, 0, 0);
+  mx.globalCompositeOperation = 'source-over';
+  cx.drawImage(msk, 0, 0);
+
+  // ---- coastlines -------------------------------------------------------
+  cx.strokeStyle = 'rgba(176,222,255,0.55)'; cx.lineWidth = 1.6;
+  for (o = 0; o < OFFS.length; o++) { tracePath(cx, LAND_RINGS, OFFS[o]); cx.stroke(); }
+
+  // ---- India: the corridors this product is about, picked out softly ----
+  for (o = 0; o < OFFS.length; o++) {
+    tracePath(cx, INDIA_RINGS, OFFS[o]);
+    cx.fillStyle = 'rgba(0,229,255,0.10)'; cx.fill('evenodd');
+    cx.strokeStyle = 'rgba(0,229,255,0.75)'; cx.lineWidth = 2.2; cx.stroke();
+  }
+
+  // ---- graticule --------------------------------------------------------
+  cx.strokeStyle = 'rgba(255,255,255,0.055)'; cx.lineWidth = 1;
+  for (var g = -150; g <= 150; g += 30) {
+    cx.beginPath(); cx.moveTo(PX(g), 0); cx.lineTo(PX(g), H); cx.stroke();
+  }
+  for (var gl = -60; gl <= 60; gl += 30) {
+    cx.beginPath(); cx.moveTo(0, PY(gl)); cx.lineTo(W, PY(gl)); cx.stroke();
+  }
+  cx.strokeStyle = 'rgba(255,255,255,0.10)';
+  cx.beginPath(); cx.moveTo(0, PY(0)); cx.lineTo(W, PY(0)); cx.stroke();
+
+  // ---- bump: land raised, with noise standing in for relief -------------
+  for (o = 0; o < OFFS.length; o++) {
+    tracePath(bx, LAND_RINGS, OFFS[o]);
+    bx.fillStyle = '#6a6a6a'; bx.fill('evenodd');
+  }
+  var bimg = bx.getImageData(0, 0, W, H), bd = bimg.data;
+  for (var by = 0; by < H; by++) {
+    for (var bxp = 0; bxp < W; bxp++) {
+      var bk = (by * W + bxp) * 4;
+      if (bd[bk] > 0) {
+        var bn = fbm(bxp * 0.012, by * 0.012);
+        var v = clamp(60 + bn * 190, 0, 255);
+        bd[bk] = bd[bk + 1] = bd[bk + 2] = v;
+      }
+    }
+  }
+  bx.putImageData(bimg, 0, 0);
+
+  // ---- night lights, from real settlement density -----------------------
+  ex.globalCompositeOperation = 'lighter';
+  for (var ly = 0; ly < 180; ly++) {
+    for (var lx = 0; lx < 360; lx++) {
+      var lv = LIGHT_GRID[ly * 360 + lx];
+      if (!lv) continue;
+      var lon2 = lx - 180 + 0.5, lat2 = 90 - ly - 0.5;
+      var px2 = PX(lon2), py2 = PY(lat2);
+      // Cells are ~6 px apart at this texture size, so glows must stay small:
+      // drawn additively, a wide radius turns somewhere like the Gangetic
+      // plain into one saturated blob instead of a field of cities.
+      var rad = 1.6 + lv * 0.38, a = 0.035 + lv * 0.028;
+      var rg = ex.createRadialGradient(px2, py2, 0, px2, py2, rad);
+      rg.addColorStop(0, 'rgba(255,226,170,' + a.toFixed(3) + ')');
+      rg.addColorStop(0.5, 'rgba(255,195,110,' + (a * 0.45).toFixed(3) + ')');
+      rg.addColorStop(1, 'rgba(255,170,70,0)');
+      ex.fillStyle = rg;
+      ex.beginPath(); ex.arc(px2, py2, rad, 0, 6.2832); ex.fill();
+      if (lv > 9) {
+        ex.fillStyle = 'rgba(255,245,220,0.5)';
+        ex.beginPath(); ex.arc(px2, py2, 0.9, 0, 6.2832); ex.fill();
+      }
+    }
+  }
+  ex.globalCompositeOperation = 'source-over';
+
+  return { map: new THREE.CanvasTexture(col), bump: new THREE.CanvasTexture(bmp),
+           emis: new THREE.CanvasTexture(emi) };
 }
+
 function cloudTexture() {
-  var c = document.createElement('canvas'); c.width = 512; c.height = 256;
+  // Cloud cover is not uniform: heavy at the equator and around 60 deg,
+  // thin over the subtropical highs near 30 deg. Drawn that way.
+  var W = 1024, H = 512;
+  var c = document.createElement('canvas'); c.width = W; c.height = H;
   var x = c.getContext('2d');
-  x.fillStyle = 'rgba(255,255,255,.42)';
-  for (var i = 0; i < 150; i++) {
-    x.beginPath();
-    x.ellipse(Math.random() * 512, Math.random() * 256,
-      10 + Math.random() * 26, 4 + Math.random() * 9, 0, 0, Math.PI * 2);
-    x.fill();
+  x.clearRect(0, 0, W, H);
+  for (var i = 0; i < 2600; i++) {
+    var lat = (Math.random() * 180 - 90);
+    var band = Math.exp(-Math.pow(lat / 12, 2)) * 1.0            // ITCZ
+             + Math.exp(-Math.pow((Math.abs(lat) - 58) / 14, 2)) * 0.85
+             + 0.16;
+    if (Math.random() > band) continue;
+    var px = Math.random() * W, py = (90 - lat) / 180 * H;
+    var rx = 12 + Math.random() * 42, ry = 5 + Math.random() * 13;
+    x.fillStyle = 'rgba(255,255,255,' + (0.05 + Math.random() * 0.16) + ')';
+    x.beginPath(); x.ellipse(px, py, rx, ry, Math.random() * 0.6 - 0.3, 0, 6.2832); x.fill();
   }
   return new THREE.CanvasTexture(c);
 }
@@ -652,6 +826,7 @@ function initScene() {
   sunGroup.add(new THREE.Mesh(new THREE.SphereGeometry(3.3, 20, 20),
     new THREE.MeshBasicMaterial({ color: 0xffb703, transparent: true, opacity: .22 })));
   sunGroup.position.copy(sun.position); scene.add(sunGroup);
+  sunWorld = sun.position.clone();
 
   // starfield
   var sg = new THREE.BufferGeometry(), sp = new Float32Array(1800 * 3);
@@ -662,12 +837,25 @@ function initScene() {
 
   globeGroup = new THREE.Group(); scene.add(globeGroup);
   var tex = earthTextures();
-  globeGroup.add(new THREE.Mesh(new THREE.SphereGeometry(EARTH_R, 48, 48),
-    new THREE.MeshPhongMaterial({
-      map: tex.map, bumpMap: tex.bump, bumpScale: .22,
-      emissiveMap: tex.emis, emissive: new THREE.Color(0xffb703), emissiveIntensity: .6,
-      specular: 0x1a4d7a, shininess: 20
-    })));
+  earthMat = new THREE.MeshPhongMaterial({
+    map: tex.map, bumpMap: tex.bump, bumpScale: .035,
+    emissiveMap: tex.emis, emissive: new THREE.Color(0xffce86), emissiveIntensity: 0.62,
+    specular: 0x2a5a86, shininess: 26
+  });
+  // City lights belong on the night side only. An emissive map on its own
+  // glows in daylight too, so the sun direction is handed to the shader and
+  // the emissive term is faded out wherever the surface faces the sun.
+  earthMat.onBeforeCompile = function (sh) {
+    sh.uniforms.uSunDir = { value: new THREE.Vector3(1, 0, 0) };
+    sh.fragmentShader = 'uniform vec3 uSunDir;\n' + sh.fragmentShader.replace(
+      '#include <emissivemap_fragment>',
+      '#include <emissivemap_fragment>\n' +
+      '  float agNdL = dot( normalize( vNormal ), normalize( uSunDir ) );\n' +
+      '  totalEmissiveRadiance *= smoothstep( 0.10, -0.22, agNdL );'
+    );
+    earthShader = sh;
+  };
+  globeGroup.add(new THREE.Mesh(new THREE.SphereGeometry(EARTH_R, 64, 64), earthMat));
   cloudMesh = new THREE.Mesh(new THREE.SphereGeometry(EARTH_R * 1.018, 40, 40),
     new THREE.MeshLambertMaterial({ map: cloudTexture(), transparent: true, opacity: .45 }));
   globeGroup.add(cloudMesh);
@@ -1412,6 +1600,12 @@ function animate() {
       var seq = ['normal', 'teleport', 'jam', 'drift', 'stealth', 'replay'];
       AG.attack(seq[(seq.indexOf(attackMode) + 1) % seq.length]);
     }
+  }
+
+  // keep the terminator in step with where the sun actually is
+  if (earthShader && sunWorld && earthShader.uniforms.uSunDir) {
+    earthShader.uniforms.uSunDir.value
+      .copy(sunWorld).normalize().transformDirection(camera.matrixWorldInverse);
   }
 
   sunGroup.rotation.y += dt * 0.04;

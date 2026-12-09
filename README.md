@@ -140,10 +140,13 @@ ten-minute countdown against the reporting requirement.
 ## Repository layout
 
 ```
-index.html   the deliverable — open this
+index.html                        the deliverable — open this
 src/ui.html                       markup and CSS (ends on an open <script>)
 src/app.js                        simulation, detector, benchmark, rendering
+src/geodata.js                    packed coastlines and settlement density
+src/geodata-extract.js            rebuilds geodata.js from the source datasets
 src/vendor/three.min.js           Three.js r160, MIT, inlined at build time
+src/vendor/DATA_SOURCES.md        every third-party dataset and its licence
 src/build.sh                      concatenates the above into the deliverable
 docs/JUDGE_QA.md                  anticipated questions and honest answers
 ```
@@ -179,7 +182,32 @@ over the network creeps in.
 
 ---
 
+## The globe is real
+
+Continents are not drawn by hand or faked with noise. The coastlines are
+Natural Earth vector data (public domain, via world-atlas, ISC), decoded from
+TopoJSON, simplified and packed to about 34 KB at build time. India is carried
+separately so the corridors this product is about can be picked out.
+
+The lights on the night side are settlement density from the GeoNames
+gazetteer — 172,220 real places binned to a 1-degree grid, about 14 KB. That is
+why the Gangetic plain, the Nile and the eastern seaboard look the way they do.
+A shader fades the emissive term out wherever the surface faces the sun, so the
+lights appear on the dark side only, as they should.
+
+Terrain colouring, cloud cover and ocean shading are stylised, and the page says
+so. The globe also draws the flight 3000× larger than life, because a 320-metre
+survey pattern is smaller than a pixel from orbit — the badge in the footer
+reads `3D ×3000 · 2D TO SCALE`, and the 2D track panel is the one to trust.
+
 ## Credits
 
-Three.js r160 (MIT) is vendored in `src/vendor/`, licence alongside it.
-Everything else in this repository was written for this project.
+| What | Source | Licence |
+| :-- | :-- | :-- |
+| 3D engine | Three.js r160 | MIT |
+| Coastlines | Natural Earth via world-atlas | Public domain / ISC |
+| Night lights | GeoNames via cities.json | **CC BY 4.0** |
+
+Full notices and the steps to regenerate the packed data are in
+`src/vendor/DATA_SOURCES.md`. Everything else in this repository was written for
+this project.
