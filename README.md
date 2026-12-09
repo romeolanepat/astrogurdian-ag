@@ -16,7 +16,7 @@ against them and scores itself against ground truth.
 
 ## Run it
 
-Open `astrogurdian_ag_simulation.html` in any modern browser. Double-clicking the
+Open `index.html` in any modern browser. Double-clicking the
 file works. There is no build step, no server and no installation.
 
 It makes **zero network requests** — Three.js is inlined — so it runs with the
@@ -140,7 +140,7 @@ ten-minute countdown against the reporting requirement.
 ## Repository layout
 
 ```
-astrogurdian_ag_simulation.html   the deliverable — open this
+index.html   the deliverable — open this
 src/ui.html                       markup and CSS (ends on an open <script>)
 src/app.js                        simulation, detector, benchmark, rendering
 src/vendor/three.min.js           Three.js r160, MIT, inlined at build time

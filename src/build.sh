@@ -4,7 +4,7 @@
 # bundle is poured straight into it so the page needs no network at all.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-OUT=astrogurdian_ag_simulation.html
+OUT=index.html
 
 node --check src/app.js
 
